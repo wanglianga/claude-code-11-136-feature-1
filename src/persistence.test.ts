@@ -77,4 +77,42 @@ describe('工程导入导出', () => {
     expect(runMatch(c.compiled!, '', 'backtrack').verdict).toBe('match');
     expect(runMatch(c.compiled!, 'x', 'backtrack').verdict).toBe('reject');
   });
+
+  it('查找替换设置（含 $$ 模板与排除序号）随工程往返并被清洗', () => {
+    const file = buildExport({
+      ...base,
+      pattern: '()',
+      input: '🚲x',
+      engine: 'backtrack',
+      find: { template: '_$$$1', maxExpansions: 12345, excluded: [0, 2] },
+    });
+    const exp = parseImport(JSON.stringify(file));
+    expect(exp.find).toEqual({ template: '_$$$1', maxExpansions: 12345, excluded: [0, 2] });
+
+    // 非法 find 字段回退/清洗，不影响导入
+    const bad = parseImport(
+      JSON.stringify({
+        format: 'regex-lab-experiment',
+        version: 1,
+        experiment: {
+          name: 'x', pattern: 'a', input: 'a', engine: 'backtrack',
+          find: { template: 123, maxExpansions: 'big', excluded: [-1, 'x', 3] },
+        },
+      }),
+    );
+    expect(bad.find).toBeUndefined();
+
+    const partial = parseImport(
+      JSON.stringify({
+        format: 'regex-lab-experiment',
+        version: 1,
+        experiment: {
+          name: 'x', pattern: '()', input: 'ab', engine: 'backtrack',
+          find: { template: '$1', maxExpansions: 10, excluded: [1] },
+        },
+      }),
+    );
+    expect(partial.find?.template).toBe('$1');
+    expect(partial.find?.excluded).toEqual([1]);
+  });
 });

@@ -39,6 +39,8 @@ function nodeLabel(node: AstNode): string {
       return '选择 |';
     case 'repeat':
       return `重复 ${node.op}`;
+    case 'capture':
+      return `捕获 #${node.index}`;
   }
 }
 
@@ -60,7 +62,9 @@ export function layoutAst(root: AstNode): { nodes: AstLayoutNode[]; width: numbe
           ? node.options
           : node.kind === 'repeat'
             ? [node.child]
-            : [];
+            : node.kind === 'capture'
+              ? [node.child]
+              : [];
     if (kids.length === 0) {
       x = leafCounter * X_GAP;
       leafCounter += 1;

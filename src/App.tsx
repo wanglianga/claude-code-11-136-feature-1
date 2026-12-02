@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { compile, runMatch } from './engine/index';
-import { DEFAULT_BUDGET, type EngineKind, type MatchBudget, type MatchResult, type Span } from './engine/types';
+import { DEFAULT_BUDGET, DEFAULT_FIND_BUDGET, type EngineKind, type MatchBudget, type MatchResult, type Span } from './engine/types';
 import { PatternEditor } from './components/PatternEditor';
 import { InputStrip } from './components/InputStrip';
 import { AstTree } from './components/AstTree';
 import { NfaGraph } from './components/NfaGraph';
 import { EventList } from './components/EventList';
 import { BenchmarkPanel } from './components/BenchmarkPanel';
+import { FindReplacePanel, type FindExample } from './components/FindReplacePanel';
 import { deleteExperiment, listExperiments, newId, saveExperiment, type SavedExperiment } from './db';
 import { buildExport, downloadJson, parseImport, ImportValidationError } from './persistence';
 
@@ -28,7 +29,7 @@ const PRESETS: Preset[] = [
   { name: '错误恢复：倒序范围', pattern: '[z-a]', input: 'z' },
 ];
 
-type Tab = 'nfa' | 'ast' | 'benchmark' | 'saved';
+type Tab = 'nfa' | 'ast' | 'benchmark' | 'saved' | 'find';
 
 export default function App() {
   const [pattern, setPattern] = useState('(a|aa)*b');
@@ -43,6 +44,10 @@ export default function App() {
   const [name, setName] = useState('未命名实验');
   const [toast, setToast] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
+  // 查找与替换设置（随实验持久化；命中结果不保存，重开按同一语义重算）。
+  const [findTemplate, setFindTemplate] = useState('$0');
+  const [findMaxExpansions, setFindMaxExpansions] = useState(DEFAULT_FIND_BUDGET.maxExpansions);
+  const [findExcluded, setFindExcluded] = useState<number[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
 
   // 编译只依赖表达式：更换表达式即废掉旧编译产物（useMemo 重新生成）。
@@ -94,6 +99,7 @@ export default function App() {
       input,
       engine,
       budget,
+      find: { template: findTemplate, maxExpansions: findMaxExpansions, excluded: findExcluded },
       createdAt: now,
       updatedAt: now,
     };
@@ -101,7 +107,7 @@ export default function App() {
     setCurrentId(exp.id);
     setName(exp.name);
     await refreshSaved();
-    setToast('实验已保存到 IndexedDB，重开时将按同一语义重新计算');
+    setToast('实验已保存到 IndexedDB（含查找模板与排除项），重开时将按同一语义重新计算');
   };
 
   const handleNew = () => {
@@ -111,6 +117,9 @@ export default function App() {
     setInput('');
     setEngine('backtrack');
     setBudget({ ...DEFAULT_BUDGET });
+    setFindTemplate('$0');
+    setFindMaxExpansions(DEFAULT_FIND_BUDGET.maxExpansions);
+    setFindExcluded([]);
     setTab('nfa');
   };
 
@@ -122,8 +131,11 @@ export default function App() {
     setInput(exp.input);
     setEngine(exp.engine);
     setBudget({ ...exp.budget });
-    setTab('nfa');
-    setToast(`已重开实验「${exp.name}」，匹配已按同一语义重算`);
+    setFindTemplate(exp.find?.template ?? '$0');
+    setFindMaxExpansions(exp.find?.maxExpansions ?? DEFAULT_FIND_BUDGET.maxExpansions);
+    setFindExcluded(Array.isArray(exp.find?.excluded) ? [...exp.find!.excluded] : []);
+    setTab('find');
+    setToast(`已重开实验「${exp.name}」，整串结论与查找替换清单均按同一语义重算`);
   };
 
   const handleDelete = async (id: string) => {
@@ -133,8 +145,33 @@ export default function App() {
   };
 
   const handleExport = () => {
-    downloadJson(buildExport({ name, pattern, input, engine, budget }));
-    setToast('工程已导出：含表达式原文、输入与执行设置（不含旧结果）');
+    downloadJson(
+      buildExport({
+        name,
+        pattern,
+        input,
+        engine,
+        budget,
+        find: { template: findTemplate, maxExpansions: findMaxExpansions, excluded: findExcluded },
+      }),
+    );
+    setToast('工程已导出：含表达式原文、输入、执行与查找替换设置（不含旧结果）');
+  };
+
+  const handleLoadFindExample = (ex: FindExample) => {
+    setPattern(ex.pattern);
+    setInput(ex.source);
+    setFindTemplate(ex.template);
+    setFindExcluded([]);
+    setToast(`已载入查找示例「${ex.name}」，清单与预览已按优先规则重建`);
+  };
+
+  const handleApplyFind = (nextSource: string, info: { replaced: number; excluded: number }) => {
+    // 唯一修改源文的入口：用户在查找面板确认后才把预览写回左侧输入文本。
+    setInput(nextSource);
+    setToast(
+      `已写回源文：应用 ${info.replaced} 处替换${info.excluded > 0 ? `，保留 ${info.excluded} 个排除命中` : ''}；可在左侧输入框查看并继续整串实验`,
+    );
   };
 
   const handleImportFile = async (file: File) => {
@@ -183,7 +220,8 @@ export default function App() {
             </div>
             <p className="hint-text">
               语法：Unicode 标量字面量、转义元字符、<code>.</code>（含换行）、非空集合与递增范围、连接、括号、选择、后缀
-              <code>* + ?</code>；无取反集合、锚点、反向引用或捕获。只判断整串归属。
+              <code>* + ?</code>；无取反集合、锚点或反向引用。所有括号在「查找与替换（编号捕获）」页按左括号次序编号为
+              <code>$1…$n</code> 并支持 <code>$0</code>/<code>$$</code> 模板；本页整串实验仍只判断整串归属，捕获不影响其结论。
             </p>
           </section>
 
@@ -309,6 +347,7 @@ export default function App() {
               <button className={tab === 'nfa' ? 'tab active' : 'tab'} onClick={() => setTab('nfa')}>Thompson 自动机</button>
               <button className={tab === 'ast' ? 'tab active' : 'tab'} onClick={() => setTab('ast')}>解析结构 AST</button>
               <button className={tab === 'benchmark' ? 'tab active' : 'tab'} onClick={() => setTab('benchmark')}>(a|aa)*b 对照基准</button>
+              <button className={tab === 'find' ? 'tab active' : 'tab'} onClick={() => setTab('find')}>查找与替换（编号捕获）</button>
               <button className={tab === 'saved' ? 'tab active' : 'tab'} onClick={() => setTab('saved')}>已存实验 ({saved.length})</button>
             </div>
 
@@ -328,10 +367,24 @@ export default function App() {
               <AstTree ast={compiled.compiled.ast} activeSpan={activeSpan} onHoverSpan={setHoverSpan} />
             )}
             {tab === 'benchmark' && <BenchmarkPanel />}
+            {tab === 'find' && (
+              <FindReplacePanel
+                pattern={pattern}
+                source={input}
+                template={findTemplate}
+                onTemplateChange={setFindTemplate}
+                maxExpansions={findMaxExpansions}
+                onMaxExpansionsChange={setFindMaxExpansions}
+                excluded={findExcluded}
+                onExcludedChange={setFindExcluded}
+                onApply={handleApplyFind}
+                onLoadExample={handleLoadFindExample}
+              />
+            )}
             {tab === 'saved' && (
               <SavedList saved={saved} onOpen={handleOpen} onDelete={handleDelete} currentId={currentId} />
             )}
-            {!compiled.ok && tab !== 'benchmark' && tab !== 'saved' && (
+            {!compiled.ok && tab !== 'benchmark' && tab !== 'saved' && tab !== 'find' && (
               <div className="placeholder">
                 <p className="error-text">表达式未通过解析，没有可展示的编译结构。</p>
                 <p className="hint-text">修正上面的语法错误后，NFA 与 AST 会重新生成；错误恢复不会复用任何旧编译产物。</p>

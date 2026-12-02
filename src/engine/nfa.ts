@@ -29,6 +29,10 @@ export class NfaBuilder {
 
   private gen(node: AstNode): Fragment {
     switch (node.kind) {
+      case 'capture': {
+        // 整串实验不关心捕获值：捕获组对 NFA 而言就是其内部表达式。
+        return this.gen(node.child);
+      }
       case 'empty': {
         // 空串：单个状态既是起点也是接受态。
         const s = this.addState(node.span);

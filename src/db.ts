@@ -3,6 +3,16 @@
 
 import type { EngineKind, MatchBudget } from './engine/types';
 
+/** 查找与替换面板的可持久化设置（命中结果不保存，重开后按同一语义重算）。 */
+export interface SavedFindState {
+  /** 替换模板（$0 / $n / $$）。 */
+  template: string;
+  /** 查找扫描的 DFS 展开预算。 */
+  maxExpansions: number;
+  /** 被逐项排除的命中序号（基于确定性扫描的 ordinal；重开重算后按序号恢复）。 */
+  excluded: number[];
+}
+
 export interface SavedExperiment {
   id: string;
   name: string;
@@ -10,6 +20,8 @@ export interface SavedExperiment {
   input: string;
   engine: EngineKind;
   budget: MatchBudget;
+  /** 查找替换设置；旧数据可能没有该字段。 */
+  find?: SavedFindState;
   createdAt: number;
   updatedAt: number;
 }

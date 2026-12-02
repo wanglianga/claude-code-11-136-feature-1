@@ -57,3 +57,20 @@ export function accepts(compiled: CompiledRegex, input: string, engine: EngineKi
 export * from './types';
 export { parse } from './parser';
 export { toCodePoints, cpLabel, cpPosToUtf16, utf16ToCpPos, boundaryMarkers } from './utf';
+export {
+  compileFindPattern,
+  findAll,
+  evalTemplate,
+  renderTemplate,
+  buildReplacement,
+  replayChain,
+  compareStrategies,
+  isNullable,
+  collectGroupIds,
+  type FindPattern,
+  type FindCompileOutcome,
+  type ReplacementOutput,
+  type ReplacementSegment,
+  type ReplayReport,
+  type StrategyComparison,
+} from './findReplace';

@@ -3,7 +3,7 @@
 
 import type { EngineKind, MatchBudget } from './engine/types';
 import { DEFAULT_BUDGET } from './engine/types';
-import { newId, type SavedExperiment } from './db';
+import { newId, type SavedExperiment, type SavedFindState } from './db';
 
 export interface ExportFile {
   format: 'regex-lab-experiment';
@@ -15,6 +15,7 @@ export interface ExportFile {
     input: string;
     engine: EngineKind;
     budget: MatchBudget;
+    find?: SavedFindState;
   };
 }
 
@@ -29,6 +30,7 @@ export function buildExport(exp: Omit<SavedExperiment, 'id' | 'createdAt' | 'upd
       input: exp.input,
       engine: exp.engine,
       budget: exp.budget,
+      ...(exp.find ? { find: exp.find } : {}),
     },
   };
 }
@@ -58,6 +60,22 @@ export function parseImport(text: string): SavedExperiment {
     e.budget && Number.isFinite(e.budget.maxEvents) && Number.isFinite(e.budget.maxExpansions)
       ? { maxEvents: Math.max(1, e.budget.maxEvents), maxExpansions: Math.max(1, e.budget.maxExpansions) }
       : { ...DEFAULT_BUDGET };
+  // 查找替换设置为可选；结构非法时回退默认，不影响工程其余部分导入。
+  let find: SavedFindState | undefined;
+  const rawFind = e.find as unknown;
+  if (rawFind && typeof rawFind === 'object') {
+    const f = rawFind as Partial<SavedFindState>;
+    if (typeof f.template === 'string') {
+      const maxExpansions =
+        typeof f.maxExpansions === 'number' && Number.isFinite(f.maxExpansions)
+          ? Math.max(1, Math.floor(f.maxExpansions))
+          : 300000;
+      const excluded = Array.isArray(f.excluded)
+        ? f.excluded.filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0)
+        : [];
+      find = { template: f.template, maxExpansions, excluded };
+    }
+  }
   const now = Date.now();
   return {
     id: newId(),
@@ -66,6 +84,7 @@ export function parseImport(text: string): SavedExperiment {
     input: e.input,
     engine: e.engine,
     budget,
+    ...(find ? { find } : {}),
     createdAt: now,
     updatedAt: now,
   };

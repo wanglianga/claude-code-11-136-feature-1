@@ -8,13 +8,15 @@
 // 不支持：取反集合、锚点、反向引用、捕获、{n,m} 量词。
 // 所有错误带 UTF-16 位置，孤立代理项、倒序范围、未闭括号、连续量词均定位拒绝。
 
-import type { AstNode, CharRange, ParseError, Span } from './types';
+import type { AstNode, CharRange, GroupInfo, ParseError, Span } from './types';
 import { isHighSurrogate, isLowSurrogate } from './utf';
 
 export interface ParseOutcome {
   ok: boolean;
   ast?: AstNode;
   error?: ParseError;
+  /** 全部捕获组，按左括号出现次序编号（index 从 1 起）。 */
+  groups: GroupInfo[];
 }
 
 const ESCAPABLE = new Set(['.', '*', '+', '?', '(', ')', '|', '[', ']', '\\']);
@@ -24,6 +26,9 @@ const CLASS_ESCAPABLE = new Set([...ESCAPABLE, '-']);
 class Parser {
   private readonly src: string;
   private pos = 0;
+  /** 已遇到的捕获组；在消费左括号时按出现次序分配编号。 */
+  private readonly groups: GroupInfo[] = [];
+  private nextGroup = 1;
 
   constructor(src: string) {
     this.src = src;
@@ -40,9 +45,9 @@ class Parser {
           code: 'extra-paren',
         });
       }
-      return { ok: true, ast };
+      return { ok: true, ast, groups: this.groups };
     } catch (e) {
-      if (e instanceof LocatedError) return { ok: false, error: e.error };
+      if (e instanceof LocatedError) return { ok: false, error: e.error, groups: [] };
       throw e;
     }
   }
@@ -75,7 +80,7 @@ class Parser {
   }
 
   private fail(error: ParseError): ParseOutcome {
-    return { ok: false, error };
+    return { ok: false, error, groups: [] };
   }
 
   // ---- 语法层 ----
@@ -143,6 +148,10 @@ class Parser {
     }
     const start = tok.start;
     if (tok.cp === 0x28 /* ( */) {
+      // 左括号一出现就按次序领号：外层先编号，随后递归解析到的内层依次编号。
+      const index = this.nextGroup++;
+      const openPos = start;
+      this.groups.push({ index, openPos, closePos: -1 });
       this.pos += 1;
       const inner = this.parseAlt(this.pos);
       if (this.peekChar() !== ')') {
@@ -152,10 +161,13 @@ class Parser {
           code: 'unclosed-group',
         });
       }
+      const closePos = this.pos;
       const end = this.pos + 1;
       this.pos += 1;
-      // 括号本身不产生捕获节点，直接返回内部表达式；span 记录括号范围供联动。
-      return withSpan(inner, { start, end });
+      const group = this.groups[index - 1];
+      if (group) group.closePos = closePos;
+      // 捕获节点保留内部表达式自己的 span；capture.span 覆盖整对括号，供界面联动。
+      return { kind: 'capture', index, child: inner, span: { start, end } };
     }
     if (tok.cp === 0x5b /* [ */) {
       return this.parseClass();
@@ -366,11 +378,6 @@ class LocatedError extends Error {
   constructor(public readonly error: ParseError) {
     super(error.message);
   }
-}
-
-function withSpan(node: AstNode, span: Span): AstNode {
-  // 括号节点：保留内部 AST，但 span 扩大到整个括号，便于源码联动。
-  return { ...node, span };
 }
 
 function cpLen(cp: number): number {
